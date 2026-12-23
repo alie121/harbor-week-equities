@@ -2,7 +2,7 @@
 // Run: node --test test/   (no network, no keys, no orders)
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BASKET, gateScale, planTick, sessionState } from '../node/bot.mjs';
+import { BASKET, STALE_QUOTE_SEC, gateScale, isFreshQuote, planTick, sessionState } from '../node/bot.mjs';
 
 const openSess = (sinceOpen, toClose = 380) =>
   ({ phase: 'open', date: '2026-12-23', sinceOpen, toClose });
@@ -96,6 +96,19 @@ test('no entry slice inside the last hour', () => {
   const plan = planTick(ctx({ sess: openSess(340, 45) }));
   assert.equal(plan.actions.length, 0);
   assert.equal(plan.note, 'too-late-to-enter');
+});
+
+test('stale or undated quotes never count as fresh feed', () => {
+  const now = 1_800_000_000;
+  assert.equal(isFreshQuote({ price: 100, ts: now - 60 }, now), true);
+  assert.equal(isFreshQuote({ price: 100, ts: now - STALE_QUOTE_SEC }, now), true);
+  assert.equal(isFreshQuote({ price: 100, ts: now - STALE_QUOTE_SEC - 1 }, now), false);
+  assert.equal(isFreshQuote({ price: 100 }, now), false); // undated
+  assert.equal(isFreshQuote({ price: 100, ts: NaN }, now), false);
+  assert.equal(isFreshQuote({ price: 0, ts: now }, now), false);
+  assert.equal(isFreshQuote(null, now), false);
+  assert.equal(isFreshQuote({ price: 100, ts: now + 30 }, now), true); // clock skew
+  assert.equal(isFreshQuote({ price: 100, ts: now + 3600 }, now), false);
 });
 
 test('session calendar: early close Dec 24, closed Dec 25', () => {

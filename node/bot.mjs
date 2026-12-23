@@ -35,6 +35,18 @@ export const NAME_STOP = -0.025;     // exit a name down 2.5% from its recorded 
 export const SLICE_MINUTES = [10, 90]; // entries at open+10m (half) and open+90m (rest)
 export const NO_ENTRY_BEFORE_CLOSE_MIN = 60;
 export const FLATTEN_BEFORE_CLOSE_MIN = 20;
+export const STALE_QUOTE_SEC = 900; // feed quotes older than 15m never open new risk
+
+// A quote is usable for entries only if its market timestamp is recent.
+// Missing timestamps count as stale: an undated price is not evidence the
+// tape is live, and MPPM punishes entries made on a frozen feed. Exits do
+// not depend on this — position marks from predicted.gg drive those.
+export function isFreshQuote(quote, nowSec = Date.now() / 1000) {
+  if (!quote || !(quote.price > 0)) return false;
+  if (!Number.isFinite(quote.ts) || quote.ts <= 0) return false;
+  const age = nowSec - quote.ts;
+  return age >= -60 && age <= STALE_QUOTE_SEC; // tolerate small clock skew
+}
 
 // The five race sessions (America/New_York). Dec 24 closes early at 13:00.
 export const SESSIONS = [
@@ -194,6 +206,7 @@ async function fetchQuote(symbol) {
     price: Number(meta.regularMarketPrice),
     open: Number(firstOpen ?? meta.regularMarketPrice),
     prevClose: Number(meta.chartPreviousClose ?? meta.previousClose),
+    ts: Number(meta.regularMarketTime),
   };
 }
 
@@ -260,8 +273,14 @@ async function tick(cfg, state) {
   for (const { symbol } of BASKET) {
     try {
       const q = await fetchQuote(symbol);
-      if (q.price > 0) prices.set(symbol, q.price);
-      if (symbol === 'SPY') spy = q;
+      if (isFreshQuote(q)) {
+        prices.set(symbol, q.price);
+        if (symbol === 'SPY') spy = q;
+      } else if (q.price > 0) {
+        // Stale or undated quote: keep it out of entry sizing and the SPY
+        // gate. Held names still get mark-based exits via the backfill.
+        logLine(cfg, { ev: 'feed-stale', symbol, ageSec: Number.isFinite(q.ts) ? Math.round(Date.now() / 1000 - q.ts) : null });
+      }
     } catch (e) { logLine(cfg, { ev: 'feed-error', symbol, error: e.message }); }
   }
   // Position marks backfill any name the feed missed.
