@@ -1,0 +1,1 @@
+{"description":"Steady long-only US equities bot for the predicted-stocks-week-01 race on predicted.gg","name":"harbor-week-equities","private":true,"scripts":{"bot":"node bot.mjs","test":"node --test ../test/bot.test.mjs"},"type":"module","version":"1.0.0"}
